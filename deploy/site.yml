@@ -1,0 +1,39 @@
+- name: Deploy Application Desk
+  hosts: tracker
+  become: true
+  vars:
+    project_dir: /opt/application-desk
+  tasks:
+    - name: Check Docker Compose availability
+      ansible.builtin.command: docker compose version
+      changed_when: false
+    - name: Create private project directory
+      ansible.builtin.file:
+        path: "{{ project_dir }}"
+        state: directory
+        mode: "0700"
+    - name: Copy build inputs
+      ansible.builtin.copy:
+        src: "../{{ item }}"
+        dest: "{{ project_dir }}/"
+      loop: [api, web, compose.yaml]
+    - name: Install database environment
+      ansible.builtin.copy:
+        src: ../.env
+        dest: "{{ project_dir }}/.env"
+        mode: "0600"
+      no_log: true
+    - name: Build and start services
+      ansible.builtin.command: docker compose up --build -d
+      args:
+        chdir: "{{ project_dir }}"
+      register: deployment
+      changed_when: "'Started' in deployment.stderr or 'Recreated' in deployment.stderr"
+    - name: Wait for the application API
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8080/api/applications
+        status_code: 200
+      register: probe
+      until: probe.status == 200
+      retries: 40
+      delay: 3

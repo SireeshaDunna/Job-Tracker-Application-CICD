@@ -1,0 +1,27 @@
+name: Build and check tracker
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DB_PASSWORD: ephemeral_ci_app
+      MYSQL_ROOT_PASSWORD: ephemeral_ci_root
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - name: Check frontend and API lifecycle
+        run: |
+          curl -fsS --retry-all-errors --retry 25 --retry-delay 3 http://localhost:8080/api/applications
+          curl -fsS http://localhost:8080/ | grep 'Application Desk'
+          api=http://localhost:8080/api/applications
+          data='{"company":"Test Co","role":"Intern","stage":"Applied","appliedOn":"2026-01-01","notes":""}'
+          id=$(curl -fsS -H 'Content-Type: application/json' -d "$data" "$api" | jq -er .id)
+          curl -fsS -X PUT -H 'Content-Type: application/json' -d "$(jq '.stage="Interview"' <<< "$data")" "$api/$id"
+          curl -fsS "$api/$id" | jq -e '.stage=="Interview"'
+          curl -fsS -X DELETE "$api/$id"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$api/$id")" = 404
+      - if: failure()
+        run: docker compose logs api web
